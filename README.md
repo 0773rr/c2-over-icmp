@@ -1,4 +1,4 @@
-# ICMP C2
+# C2 over ICMP
 
 This project is a PoC of command and control over ICMP and is intended for educational use only.
 
