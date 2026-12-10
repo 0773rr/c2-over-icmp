@@ -1,30 +1,47 @@
+# ICMP C2
+
 This project is a PoC of command and control over ICMP and is intended for educational use only.
 
-## For cloned Ubuntu VMs with random mac
+## Требования
+
+- Linux
+- VirtualBox
+- GCC
+- zlib
+- OpenSSL
+- ncurses
+
+## Сборка
+
+```bash
+gcc client.c -o client -lz -lcrypto
+gcc c2.c -o c2 -lz -lcrypto
+gcc operator.c -o operator -lncurses
+```
+
+## Настройка виртуальных машин
+
+- IP-адрес C2 виртуальной машины должен соответствовать адресу, указанному в исходном коде. (192.168.67.20/24)
+- Клонированные виртуальные машины должны иметь уникальные machine-id и MAC-адреса.
 
 ```bash
 sudo rm /etc/machine-id
 sudo systemd-machine-id-setup
-sudo hostnamectl set-hostname <hostname>
 ```
 
-```bash
-sudo sh -c 'echo network: {config: disabled} > /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg'
-```
+## Запуск
 
-**`/etc/netplan/50-cloud-init.yaml`**
+Запустить исполняемые файлы на соответствующих виртуальных машинах. Клиентов может быть больше одного.
 
-```yaml
-network:
-  version: 2
-  ethernets:
-    enp0s3:
-      dhcp4: true
-    enp0s8:
-      dhcp4: false
-      addresses: [192.168.67.20/24]   # .20 for c2, .30 for operator
-```
+## Использование
 
-```bash
-sudo netplan apply
-```
+- ↑ / ↓ — выбор клиента.
+- Enter — подтверждение ввода.
+- Ctrl+C — выход.
+
+## Входные и выходные данные
+
+- Вход: идентификатор клиента, команда.
+- Выход: список клиентов, результат выполнения.
+
+![Интерфейс оператора](assets/tui.png)
