@@ -17,6 +17,7 @@
 
 #define MAX_PAYLOAD_SIZE 1400
 #define MAX_CHUNK_SIZE 1300
+#define COMPRESSION_LEVEL 9
 
 #define MESSAGE_REGISTER 1
 #define MESSAGE_POLL 2
@@ -34,6 +35,12 @@ static const unsigned char ENCRYPTION_KEY[32] = {
 	0x05, 0xb7, 0xce, 0x23, 0xda, 0x64, 0x18, 0x9f
 };
 
+/*
+ * Считает контрольную сумму ICMP пакета по алгоритму Internet Checksum
+ * data данные для расчёта
+ * length размер данных
+ * Для готового пакета сумма всех слов вместе с контрольной суммой даёт ноль
+ */
 uint16_t calculate_checksum(const unsigned char *data, size_t length) {
 
 	uint32_t checksum = 0;
@@ -55,6 +62,14 @@ uint16_t calculate_checksum(const unsigned char *data, size_t length) {
 
 }
 
+/*
+ * Сжимает и шифрует сообщение для передачи в payload ICMP
+ * message исходное сообщение
+ * message_length размер сообщения
+ * compression_level уровень сжатия Deflate от 0 до 9
+ * data_to_send_length сюда записывается размер результата
+ * Возвращает буфер вида nonce(12) + tag(16) + AES-256-GCM шифртекст или NULL при ошибке
+ */
 unsigned char *compress_encrypt(const unsigned char *message, size_t message_length, int compression_level, size_t *data_to_send_length) {
 
 	uLongf compressed_length = compressBound((uLong)message_length);
@@ -93,6 +108,13 @@ unsigned char *compress_encrypt(const unsigned char *message, size_t message_len
 
 }
 
+/*
+ * Расшифровывает и распаковывает принятый payload
+ * received_data принятые данные вида nonce + tag + шифртекст
+ * received_data_length размер принятых данных
+ * received_message_length сюда записывается размер исходного сообщения
+ * Возвращает буфер с сообщением или NULL при ошибке расшифровки и распаковки
+ */
 unsigned char *decrypt_uncompress(const unsigned char *received_data, size_t received_data_length, size_t *received_message_length) {
 
 	unsigned char nonce[12];
@@ -145,6 +167,15 @@ unsigned char *decrypt_uncompress(const unsigned char *received_data, size_t rec
 
 }
 
+/*
+ * Собирает сообщение протокола формата тип(1) + device_id(8) + тело
+ * message_type тип сообщения
+ * device_id идентификатор клиента
+ * message_body тело сообщения
+ * message_body_length размер тела
+ * message_length сюда записывается размер сообщения
+ * Возвращает буфер с сообщением
+ */
 unsigned char *build_message(uint8_t message_type, uint64_t device_id, const unsigned char *message_body, size_t message_body_length, size_t *message_length) {
 
 	size_t result_length = 1 + sizeof(device_id) + message_body_length;
@@ -163,6 +194,16 @@ unsigned char *build_message(uint8_t message_type, uint64_t device_id, const uns
 
 }
 
+/*
+ * Разбирает принятое сообщение протокола
+ * received_message сообщение для разбора
+ * received_message_length размер сообщения
+ * received_message_type сюда записывается тип сообщения
+ * device_id сюда записывается идентификатор отправителя
+ * received_message_body сюда записывается буфер тела сообщения
+ * received_message_body_length сюда записывается размер тела
+ * Возвращает 0 при успехе или -1 при слишком коротком сообщении
+ */
 int parse_message(const unsigned char *received_message, size_t received_message_length, uint8_t *received_message_type, uint64_t *device_id, unsigned char **received_message_body, size_t *received_message_body_length) {
 
 	if (received_message_length < 1 + sizeof(uint64_t)) {
@@ -217,6 +258,11 @@ struct Client {
 
 static struct Client *first_client = NULL;
 
+/*
+ * Ищет клиента по идентификатору устройства
+ * device_id идентификатор устройства
+ * Возвращает клиента или NULL, если он не зарегистрирован
+ */
 struct Client *find_client(uint64_t device_id) {
 
 	for (struct Client *client = first_client; client != NULL; client = client->next_client) {
@@ -229,6 +275,12 @@ struct Client *find_client(uint64_t device_id) {
 
 }
 
+/*
+ * Регистрирует клиента или обновляет время последнего взаимодействия
+ * device_id идентификатор устройства
+ * Существующий клиент обновляет last_seen, новый добавляется в начало списка
+ * Возвращает клиента
+ */
 struct Client *register_client(uint64_t device_id) {
 
 	struct Client *client = find_client(device_id);
@@ -252,6 +304,12 @@ struct Client *register_client(uint64_t device_id) {
 
 }
 
+/*
+ * Добавляет команду в очередь задач клиента
+ * client клиент
+ * command команда
+ * command_length размер команды
+ */
 void add_task(struct Client *client, unsigned char *command, size_t command_length) {
 
 	struct Task *task = malloc(sizeof(struct Task));
@@ -268,6 +326,11 @@ void add_task(struct Client *client, unsigned char *command, size_t command_leng
 
 }
 
+/*
+ * Извлекает первую задачу из очереди клиента
+ * client клиент
+ * Возвращает задачу или NULL, если очередь пуста
+ */
 struct Task *move_to_next_task(struct Client *client) {
 
 	struct Task *task = client->first_task;
@@ -284,6 +347,12 @@ struct Task *move_to_next_task(struct Client *client) {
 
 }
 
+/*
+ * Добавляет результат задачи в список результатов клиента
+ * client клиент
+ * task_output вывод команды
+ * task_output_length размер вывода
+ */
 void add_task_result(struct Client *client, unsigned char *task_output, size_t task_output_length) {
 
 	struct TaskResult *result = malloc(sizeof(struct TaskResult));
@@ -300,6 +369,14 @@ void add_task_result(struct Client *client, unsigned char *task_output, size_t t
 
 }
 
+/*
+ * Обрабатывает манифест чанковой передачи от клиента
+ * client клиент
+ * announcement_body манифест
+ * announcement_body_length размер манифеста
+ * Проверяется формат и число чанков и чтобы оно было сопоставимо с полным размером
+ * Возвращает 0 при успехе или -1 при некорректном манифесте
+ */
 int handle_chunked_transfer_announcement(struct Client *client, const unsigned char *announcement_body, size_t announcement_body_length) {
 
 	if (announcement_body_length != 12) {
@@ -341,6 +418,13 @@ int handle_chunked_transfer_announcement(struct Client *client, const unsigned c
 
 }
 
+/*
+ * Собирает подтверждение чанка
+ * transfer_id идентификатор передачи
+ * chunk_index индекс подтверждаемого чанка
+ * ack_body_length сюда записывается размер подтверждения
+ * Возвращает буфер формата transfer_id(4) + chunk_index(4) в big-endian
+ */
 unsigned char *build_ack(uint32_t transfer_id, uint32_t chunk_index, size_t *ack_body_length) {
 
 	unsigned char *ack_body = malloc(8);
@@ -355,6 +439,17 @@ unsigned char *build_ack(uint32_t transfer_id, uint32_t chunk_index, size_t *ack
 
 }
 
+/*
+ * Принимает и проверяет один чанк передачи
+ * client клиент
+ * chunk_body чанк
+ * chunk_body_length размер чанка
+ * ack_body сюда записывается подтверждение для клиента
+ * ack_body_length сюда записывается размер подтверждения
+ * Проверяются transfer_id, границы чанка и CRC32 данных
+ * Чанки принимаются по порядку, после последнего чанка результат попадает в список результатов
+ * Возвращает 1 если передача завершена, 0 если чанк принят, -1 при отказе
+ */
 int handle_chunk(struct Client *client, const unsigned char *chunk_body, size_t chunk_body_length, unsigned char **ack_body, size_t *ack_body_length) {
 
 	if (chunk_body_length < 16) {
@@ -412,6 +507,16 @@ int handle_chunk(struct Client *client, const unsigned char *chunk_body, size_t 
 
 }
 
+/*
+ * Принимает ICMP echo request от клиента
+ * fd raw ICMP сокет
+ * received_request_data буфер для данных запроса
+ * sender_ip сюда записывается адрес отправителя
+ * identifier сюда записывается идентификатор ICMP
+ * sequence сюда записывается номер пакета ICMP
+ * Всё, что не является нужным нам echo request, отбрасывается
+ * Возвращает размер данных запроса или -1 при отбраковке пакета
+ */
 ssize_t receive_echo_request(int fd, unsigned char *received_request_data, struct in_addr *sender_ip, uint16_t *identifier, uint16_t *sequence) {
 
 	unsigned char request[2048];
@@ -445,6 +550,16 @@ ssize_t receive_echo_request(int fd, unsigned char *received_request_data, struc
 
 }
 
+/*
+ * Отправляет ICMP echo reply клиенту
+ * fd raw ICMP сокет
+ * destination_ip адрес клиента
+ * identifier идентификатор ICMP из запроса
+ * sequence номер пакета ICMP из запроса
+ * data_to_send зашифрованные данные ответа
+ * data_to_send_length размер данных ответа
+ * Возвращает 0 при успехе или -1, если данные превышают MAX_PAYLOAD_SIZE
+ */
 int send_echo_reply(int fd, struct in_addr destination_ip, uint16_t identifier, uint16_t sequence, const unsigned char *data_to_send, size_t data_to_send_length) {
 
 	struct sockaddr_in destination = {0};
@@ -471,6 +586,17 @@ int send_echo_reply(int fd, struct in_addr destination_ip, uint16_t identifier, 
 
 }
 
+/*
+ * Обрабатывает сообщение клиента и собирает ответ
+ * received_request_data данные запроса
+ * received_request_data_length размер данных запроса
+ * reply_message_length сюда записывается размер ответа
+ * REGISTER и POLL выдают задачу из очереди
+ * TASK_RESULT сохраняет результат
+ * ANNOUNCE_CHUNKED и CHUNK принимают передачу и подтверждают чанк
+ * Ответ отправляется всегда, если нет данных на отправление, то отправляем MESSAGE_EMPTY
+ * Возвращает буфер с ответом или NULL при ошибке разборки
+ */
 unsigned char *handle_client_message(const unsigned char *received_request_data, size_t received_request_data_length, size_t *reply_message_length) {
 
 	size_t received_message_length = 0;
@@ -530,6 +656,11 @@ unsigned char *handle_client_message(const unsigned char *received_request_data,
 
 }
 
+/*
+ * Создаёт слушающий TCP сокет
+ * port порт прослушивания
+ * Возвращает дескриптор сокета или -1 при ошибке
+ */
 int create_http_listener(uint16_t port) {
 
 	int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -565,6 +696,14 @@ struct HttpRequest {
 	size_t body_length;
 };
 
+/*
+ * Принимает один HTTP запрос
+ * listener_fd слушающий сокет
+ * received_connection_fd сюда записывается дескриптор принятого соединения
+ * received_request сюда записывается разобранный запрос
+ * Читаются заголовки до их конца, затем ровно Content-Length байт тела
+ * Возвращает 0 при успехе или -1 при ошибке, соединение закрывается
+ */
 int receive_http_request(int listener_fd, int *received_connection_fd, struct HttpRequest *received_request) {
 
 	int connection_fd = accept(listener_fd, NULL, NULL);
@@ -630,6 +769,14 @@ int receive_http_request(int listener_fd, int *received_connection_fd, struct Ht
 
 }
 
+/*
+ * Отправляет HTTP ответ управляющему серверу
+ * connection_fd соединение
+ * status_code код статуса
+ * status_text текст статуса
+ * response_body тело ответа
+ * response_body_length размер тела ответа
+ */
 void send_http_response(int connection_fd, int status_code, const char *status_text, const unsigned char *response_body, size_t response_body_length) {
 
 	char headers[256];
@@ -640,6 +787,13 @@ void send_http_response(int connection_fd, int status_code, const char *status_t
 
 }
 
+/*
+ * Разбирает идентификатор клиента из /clients/<device_id>/...
+ * received_path путь запроса
+ * device_id сюда записывается идентификатор в hex
+ * path сюда записывается остаток пути после идентификатора
+ * Возвращает 0 при успехе или -1 при некорректном пути
+ */
 int parse_device_id(const char *received_path, uint64_t *device_id, const char **path) {
 
 	if (strncmp(received_path, "/clients/", 9) != 0) {
@@ -659,6 +813,11 @@ int parse_device_id(const char *received_path, uint64_t *device_id, const char *
 
 }
 
+/*
+ * Обрабатывает GET /clients и выдаёт список зарегистрированных клиентов
+ * connection_fd соединение
+ * На каждого клиента строка с идентификатором и временем последнего взаимодействия
+ */
 void handle_list_clients_request(int connection_fd) {
 
 	size_t capacity = 4096;
@@ -683,6 +842,12 @@ void handle_list_clients_request(int connection_fd) {
 
 }
 
+/*
+ * Обрабатывает POST /clients/<device_id>/task и ставит команду в очередь
+ * connection_fd соединение
+ * device_id клиент
+ * received_request запрос, тело которого содержит команду
+ */
 void handle_create_task_request(int connection_fd, uint64_t device_id, struct HttpRequest *received_request) {
 
 	struct Client *client = find_client(device_id);
@@ -699,6 +864,11 @@ void handle_create_task_request(int connection_fd, uint64_t device_id, struct Ht
 
 }
 
+/*
+ * Обрабатывает GET /clients/<device_id>/results и выдаёт результаты задач
+ * connection_fd соединение
+ * device_id клиент
+ */
 void handle_list_task_results_request(int connection_fd, uint64_t device_id) {
 
 	struct Client *client = find_client(device_id);
@@ -727,6 +897,11 @@ void handle_list_task_results_request(int connection_fd, uint64_t device_id) {
 
 }
 
+/*
+ * Маршрутизирует один HTTP запрос к обработчику
+ * listener_fd слушающий сокет
+ * Разбираются метод и путь, вызывается соответствующий обработчик, неизвестные запросы получают 404, соединение закрывается.
+ */
 void handle_http_request(int listener_fd) {
 
 	int connection_fd = -1;
@@ -755,6 +930,11 @@ void handle_http_request(int listener_fd) {
 
 }
 
+/*
+ * Один poll на два дескриптора, raw ICMP сокет и HTTP слушающий сокет
+ * За итерацию обрабатывается одно ICMP сообщение и одно HTTP соединение
+ * Обмен инициализирует клиент, сервер только отвечает
+ */
 int main() {
 
 	int icmp_fd = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
@@ -790,7 +970,7 @@ int main() {
 				if (reply_message != NULL) {
 
 					size_t data_to_send_length = 0;
-					unsigned char *data_to_send = compress_encrypt(reply_message, reply_message_length, 9, &data_to_send_length);
+					unsigned char *data_to_send = compress_encrypt(reply_message, reply_message_length, COMPRESSION_LEVEL, &data_to_send_length);
 					free(reply_message);
 					if (data_to_send != NULL) {
 						send_echo_reply(icmp_fd, sender_ip, identifier, sequence, data_to_send, data_to_send_length);

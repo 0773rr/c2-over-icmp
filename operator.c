@@ -11,6 +11,12 @@
 
 #define MAX_CLIENTS 1024
 
+/*
+ * Устанавливает TCP соединение с C2 сервером
+ * c2_ip адрес C2 сервера
+ * c2_port порт C2 сервера
+ * Возвращает дескриптор соединения или -1 при ошибке
+ */
 int create_c2_connection(struct in_addr c2_ip, uint16_t c2_port) {
 
 	int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -31,6 +37,14 @@ int create_c2_connection(struct in_addr c2_ip, uint16_t c2_port) {
 
 }
 
+/*
+ * Отправляет HTTP запрос C2 серверу
+ * connection_fd соединение
+ * method метод запроса
+ * path путь запроса
+ * request_body тело запроса или NULL
+ * request_body_length размер тела запроса
+ */
 void send_http_request(int connection_fd, const char *method, const char *path, const unsigned char *request_body, size_t request_body_length) {
 
 	char headers[256];
@@ -42,6 +56,13 @@ void send_http_request(int connection_fd, const char *method, const char *path, 
 
 }
 
+/*
+ * Принимает полный HTTP ответ C2 сервера
+ * connection_fd соединение
+ * response_body_length сюда записывается размер тела ответа
+ * Читаются заголовки до их конца, затем ровно Content-Length байт тела
+ * Возвращает буфер с телом ответа или NULL при ошибке
+ */
 unsigned char *receive_http_response(int connection_fd, size_t *response_body_length) {
 
 	size_t capacity = 4096;
@@ -96,6 +117,13 @@ unsigned char *receive_http_response(int connection_fd, size_t *response_body_le
 
 }
 
+/*
+ * Запрашивает список клиентов GET /clients
+ * c2_ip адрес C2 сервера
+ * c2_port порт C2 сервера
+ * response_body_length сюда записывается размер ответа
+ * Возвращает буфер со строкой на каждого клиента или NULL при ошибке соединения
+ */
 unsigned char *list_clients(struct in_addr c2_ip, uint16_t c2_port, size_t *response_body_length) {
 
 	int connection_fd = create_c2_connection(c2_ip, c2_port);
@@ -111,6 +139,16 @@ unsigned char *list_clients(struct in_addr c2_ip, uint16_t c2_port, size_t *resp
 
 }
 
+/*
+ * Ставит команду клиенту POST /clients/<device_id>/task
+ * c2_ip адрес C2 сервера
+ * c2_port порт C2 сервера
+ * device_id клиент
+ * command команда
+ * command_length размер команды
+ * response_body_length сюда записывается размер ответа
+ * Возвращает буфер с ответом или NULL при ошибке соединения
+ */
 unsigned char *create_task(struct in_addr c2_ip, uint16_t c2_port, uint64_t device_id, const unsigned char *command, size_t command_length, size_t *response_body_length) {
 
 	char path[64];
@@ -129,6 +167,14 @@ unsigned char *create_task(struct in_addr c2_ip, uint16_t c2_port, uint64_t devi
 
 }
 
+/*
+ * Запрашивает результаты клиента GET /clients/<device_id>/results
+ * c2_ip адрес C2 сервера
+ * c2_port порт C2 сервера
+ * device_id клиент
+ * response_body_length сюда записывается размер ответа
+ * Возвращает буфер с результатами или NULL при ошибке соединения
+ */
 unsigned char *list_task_results(struct in_addr c2_ip, uint16_t c2_port, uint64_t device_id, size_t *response_body_length) {
 
 	char path[64];
@@ -153,6 +199,15 @@ struct ClientEntry {
 	long seconds_since_last_seen;
 };
 
+/*
+ * Разбирает ответ /clients в массив записей о клиентах
+ * response_body ответ C2 сервера
+ * response_body_length размер ответа
+ * clients массив записей
+ * maximum_clients ёмкость массива
+ * Каждая строка вида "device_id last_seen seconds" разбирается sscanf
+ * Возвращает число разобранных клиентов
+ */
 size_t parse_clients(const unsigned char *response_body, size_t response_body_length, struct ClientEntry *clients, size_t maximum_clients) {
 
 	size_t client_count = 0;
@@ -187,6 +242,14 @@ size_t parse_clients(const unsigned char *response_body, size_t response_body_le
 
 }
 
+/*
+ * Рисует результаты в заданную область экрана
+ * results текст результатов
+ * results_length размер текста
+ * start_row первая строка области
+ * end_row последняя строка области
+ * screen_columns ширина экрана
+ */
 void draw_results(const unsigned char *results, size_t results_length, int start_row, int end_row, int screen_columns) {
 
 	const char *text = (const char *)results;
@@ -238,6 +301,17 @@ void draw_results(const unsigned char *results, size_t results_length, int start
 
 }
 
+/*
+ * Рисует весь экран TUI
+ * clients список клиентов
+ * client_count число клиентов
+ * selected_client выбранный клиент
+ * first_visible_client первый отображаемый клиент
+ * input_command введённая команда
+ * results результаты выбранного клиента
+ * results_length размер результатов
+ * c2_unreachable признак недоступности C2 сервера
+ */
 void draw_screen(const struct ClientEntry *clients, size_t client_count, size_t selected_client, size_t *first_visible_client, const char *input_command, const unsigned char *results, size_t results_length, int c2_unreachable) {
 
 	int screen_rows = 0;
@@ -310,6 +384,14 @@ void draw_screen(const struct ClientEntry *clients, size_t client_count, size_t 
 
 }
 
+/*
+ * Главный цикл TUI
+ * c2_ip адрес C2 сервера
+ * c2_port порт C2 сервера
+ * Каждые 3 секунды обновляются список клиентов и результаты выбранного
+ * Введённая строка на нажатие Enter отправляется командой выбранному клиенту
+ * Стрелки меняют выбор клиента, Ctrl-C завершает работу
+ */
 int run_tui(struct in_addr c2_ip, uint16_t c2_port) {
 
 	initscr();
@@ -418,6 +500,10 @@ int run_tui(struct in_addr c2_ip, uint16_t c2_port) {
 
 }
 
+/*
+ * Точка входа оператора, задаёт адрес C2 сервера и запускает TUI
+ * Возвращает код завершения run_tui
+ */
 int main() {
 
 	struct in_addr c2_ip;
